@@ -436,6 +436,7 @@ set(TGTF072_LIST
 	"CANable_MKS"
 	"CONVERTDEVICE_xCAN"
 	"DSD_TECH_SH_C30A"
+	"FLY_UTOC"
 	"FYSETC_UCAN"
 	"RH02"
 	"can_module_com_classic"
