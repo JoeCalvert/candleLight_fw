@@ -31,6 +31,7 @@
 #include "device.h"
 #include "gs_usb.h"
 #include "timer.h"
+#include "util.h"
 
 const struct gs_device_bt_const CAN_btconst = {
 	.feature =
@@ -141,7 +142,26 @@ static bool can_apply_filter(const can_data_t *channel)
 	return true;
 }
 
-void can_drv_enable(struct can_channel *channel)
+/*
+ * Covers a worst-case stuffed extended CAN frame plus 11 recessive bits at
+ * 10 kbit/s (~17 ms) with margin, while staying far below USB EP0 timeouts.
+ */
+#define BXCAN_MODE_TIMEOUT_US 25000U
+
+static bool bxcan_wait_reg(const volatile uint32_t *reg, uint32_t mask, uint32_t expected)
+{
+	const uint32_t timeout = timer_get() + BXCAN_MODE_TIMEOUT_US;
+
+	while ((*reg & mask) != expected) {
+		if (time_after(timer_get(), timeout)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+bool can_drv_enable(struct can_channel *channel)
 {
 	const uint32_t feature = channel->feature;
 	CAN_TypeDef *can = channel->instance;
@@ -167,14 +187,24 @@ void can_drv_enable(struct can_channel *channel)
 
 	// Reset CAN peripheral
 	can->MCR |= CAN_MCR_RESET;
-	while ((can->MCR & CAN_MCR_RESET) != 0);        // reset bit is set to zero after reset
-	while ((can->MSR & CAN_MSR_SLAK) == 0);         // should be in sleep mode after reset
+	if (!bxcan_wait_reg(&can->MCR, CAN_MCR_RESET, 0) ||
+		!bxcan_wait_reg(&can->MSR, CAN_MSR_SLAK, CAN_MSR_SLAK)) {
+		goto out_fail;
+	}
 
 	// Completely reset while being of the bus
 	rcc_reset(can);
 
+	// Enter initialization mode and explicitly exit sleep mode (RM0091)
 	can->MCR |= CAN_MCR_INRQ;
-	while ((can->MSR & CAN_MSR_INAK) == 0);
+	if (!bxcan_wait_reg(&can->MSR, CAN_MSR_INAK, CAN_MSR_INAK)) {
+		goto out_fail;
+	}
+
+	can->MCR &= ~CAN_MCR_SLEEP;
+	if (!bxcan_wait_reg(&can->MSR, CAN_MSR_SLAK, 0)) {
+		goto out_fail;
+	}
 
 	can->MCR = mcr;
 	can->BTR = btr;
@@ -182,7 +212,15 @@ void can_drv_enable(struct can_channel *channel)
 	can_apply_filter(channel);
 
 	can->MCR &= ~CAN_MCR_INRQ;
-	while ((can->MSR & CAN_MSR_INAK) != 0);
+	if (!bxcan_wait_reg(&can->MSR, CAN_MSR_INAK, 0)) {
+		goto out_fail;
+	}
+
+	return true;
+
+out_fail:
+	rcc_reset(can);
+	return false;
 }
 
 void can_drv_disable(struct can_channel *channel)
@@ -190,6 +228,7 @@ void can_drv_disable(struct can_channel *channel)
 	CAN_TypeDef *can = channel->instance;
 
 	can->MCR |= CAN_MCR_INRQ;     // send can controller into initialization mode
+	bxcan_wait_reg(&can->MSR, CAN_MSR_INAK, CAN_MSR_INAK);
 }
 
 bool can_is_rx_pending(can_data_t *channel)
@@ -383,8 +422,8 @@ void can_drv_handle_state_change(const struct can_channel *channel, struct gs_ho
 	}
 }
 
-void can_drv_handle_bus_off_recovery(struct can_channel *channel)
+bool can_drv_handle_bus_off_recovery(struct can_channel *channel)
 {
 	can_drv_disable(channel);
-	can_drv_enable(channel);
+	return can_drv_enable(channel);
 }

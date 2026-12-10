@@ -155,7 +155,7 @@ static void m_can_set_bittiming(struct can_channel *channel)
 	channel->channel.Init.DataPrescaler = dbt->brp;
 }
 
-void can_drv_enable(struct can_channel *channel)
+bool can_drv_enable(struct can_channel *channel)
 {
 	m_can_set_bittiming(channel);
 
@@ -185,7 +185,9 @@ void can_drv_enable(struct can_channel *channel)
 
 	channel->channel.Init.TxFifoQueueMode = FDCAN_TX_FIFO_OPERATION;
 
-	HAL_FDCAN_Init(&channel->channel);
+	if (HAL_FDCAN_Init(&channel->channel) != HAL_OK) {
+		return false;
+	}
 
 	HAL_FDCAN_EnableISOMode(&channel->channel);
 
@@ -198,16 +200,20 @@ void can_drv_enable(struct can_channel *channel)
 		.FilterID1 = 0x000,
 		.FilterID2 = 0x7FF,
 	};
-	HAL_FDCAN_ConfigFilter(&channel->channel, &sFilterConfig);
+	if (HAL_FDCAN_ConfigFilter(&channel->channel, &sFilterConfig) != HAL_OK) {
+		return false;
+	}
 
 	/*
 	 * Configure global filter on both FDCAN instances:
 	 * Filter all remote frames with STD and EXT ID
 	 * Reject non matching frames with STD ID and EXT ID
 	 */
-	HAL_FDCAN_ConfigGlobalFilter(&channel->channel,
-								 FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0,
-								 FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE);
+	if (HAL_FDCAN_ConfigGlobalFilter(&channel->channel,
+									 FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO0,
+									 FDCAN_FILTER_REMOTE, FDCAN_FILTER_REMOTE) != HAL_OK) {
+		return false;
+	}
 
 	if (channel->tdc.mode & GS_CAN_TDC_MODE_AUTO) {
 		HAL_FDCAN_ConfigTxDelayCompensation(&channel->channel, channel->tdc.tdco, channel->tdc.tdcf);
@@ -216,7 +222,7 @@ void can_drv_enable(struct can_channel *channel)
 		HAL_FDCAN_DisableTxDelayCompensation(&channel->channel);
 	}
 
-	HAL_FDCAN_Start(&channel->channel);
+	return HAL_FDCAN_Start(&channel->channel) == HAL_OK;
 }
 
 void can_drv_disable(struct can_channel *channel)
@@ -413,7 +419,7 @@ void can_drv_handle_state_change(const struct can_channel *channel, struct gs_ho
 	}
 }
 
-static void m_can_synchronize_bus(struct can_channel *channel)
+static bool m_can_synchronize_bus(struct can_channel *channel)
 {
 	const uint32_t timeout = HAL_GetTick() + M_CAN_SYNC_BUS_TIMEOUT_MS;
 	uint32_t now;
@@ -421,18 +427,22 @@ static void m_can_synchronize_bus(struct can_channel *channel)
 	do {
 		can_drv_read_reg_status(channel);
 		if (FIELD_GET(FDCAN_PSR_ACT, channel->reg_status.psr) != M_CAN_PSR_ACT_SYNC) {
-			return;
+			return true;
 		}
 
 		now = HAL_GetTick();
 	} while (!time_after(now, timeout));
+
+	return false;
 }
 
-void can_drv_handle_bus_off_recovery(struct can_channel *channel)
+bool can_drv_handle_bus_off_recovery(struct can_channel *channel)
 {
 	HAL_FDCAN_AbortTxRequest(&channel->channel, FDCAN_TX_BUFFER0 | FDCAN_TX_BUFFER1 | FDCAN_TX_BUFFER2);
 	HAL_FDCAN_Stop(&channel->channel);
-	HAL_FDCAN_Start(&channel->channel);
+	if (HAL_FDCAN_Start(&channel->channel) != HAL_OK) {
+		return false;
+	}
 
-	m_can_synchronize_bus(channel);
+	return m_can_synchronize_bus(channel);
 }

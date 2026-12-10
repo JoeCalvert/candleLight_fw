@@ -206,16 +206,23 @@ bool can_is_enabled(const struct can_channel *channel)
 	return channel->state < GS_CAN_STATE_STOPPED;
 }
 
-void can_enable(struct can_channel *channel, const uint32_t feature)
+bool can_enable(struct can_channel *channel, const uint32_t feature)
 {
-	led_set_mode(&channel->leds, LED_MODE_NORMAL);
-
 	channel->feature = feature;
-	channel->state = GS_CAN_STATE_ERROR_ACTIVE;
 	can_calc_tdco(channel);
 
 	board_phy_power_set(channel, true);
-	can_drv_enable(channel);
+	if (!can_drv_enable(channel)) {
+		board_phy_power_set(channel, false);
+		can_clear_tdc(channel);
+		channel->feature = 0;
+		return false;
+	}
+
+	channel->state = GS_CAN_STATE_ERROR_ACTIVE;
+	led_set_mode(&channel->leds, LED_MODE_NORMAL);
+
+	return true;
 }
 
 void can_disable(USBD_GS_CAN_HandleTypeDef *hcan, struct can_channel *channel)
@@ -464,9 +471,10 @@ static bool can_state_change_pending(struct can_channel *channel)
 
 static void can_handle_bus_off_recovery(USBD_GS_CAN_HandleTypeDef *hcan, struct can_channel *channel)
 {
-	can_drv_handle_bus_off_recovery(channel);
-
 	channel->bus_off_restart = CAN_CHANNEL_BUS_OFF_RESTART_DISABLED;
+
+	if (!can_drv_handle_bus_off_recovery(channel))
+		return;
 
 	struct gs_host_frame_object *frame_object = gs_host_frame_object_get_locked(hcan);
 	if (!frame_object)

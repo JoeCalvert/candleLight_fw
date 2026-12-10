@@ -34,7 +34,7 @@ struct gs_device_state;
 struct gs_device_tdc;
 struct gs_host_frame;
 
-void can_drv_enable(struct can_channel *channel);
+bool can_drv_enable(struct can_channel *channel);
 void can_drv_disable(struct can_channel *channel);
 
 void can_drv_get_device_tdc(const struct can_channel *channel, struct gs_device_tdc *tdc);
@@ -48,4 +48,4 @@ enum gs_can_state can_drv_get_state(const struct can_channel *channel);
 void can_drv_get_device_state(const struct can_channel *channel, struct gs_device_state *state);
 void can_drv_handle_state_change(const struct can_channel *channel, struct gs_host_frame *frame);
 
-void can_drv_handle_bus_off_recovery(struct can_channel *channel);
+bool can_drv_handle_bus_off_recovery(struct can_channel *channel);

@@ -637,7 +637,8 @@ static uint8_t USBD_GS_CAN_EP0_RxReady(USBD_HandleTypeDef *pdev) {
 				if (!can_check_feature_ok(channel, mode->feature))
 					goto out_fail;
 
-				can_enable(channel, mode->feature);
+				if (!can_enable(channel, mode->feature))
+					goto out_fail;
 			}
 			break;
 		}
